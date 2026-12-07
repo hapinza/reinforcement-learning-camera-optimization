@@ -9,12 +9,15 @@ class CameraEnvironment:
         self.camera = CameraController()
         self.analyzer = ImageAnalyzer()
 
+        # --------------------------------------------------
+        # RL action space:
+        # Exposure + Gain combinations
+        # 3 exposures x 3 gains = 9 actions
+        # --------------------------------------------------
         self.actions = [
-            {"exposure": 500},
-            {"exposure": 1000},
-            {"exposure": 2000},
-            {"exposure": 5000},
-            {"exposure": 10000},
+            {"exposure": exposure, "gain": gain}
+            for exposure in [20000, 30000, 40000]
+            for gain in [0.0, 5.0, 10.0]
         ]
 
         self.agent = RLAgent(self.actions)
@@ -41,28 +44,37 @@ class CameraEnvironment:
         )
 
         # --------------------------------------------------
-        # 2. Get current state + Q-values BEFORE action
+        # 2. State + Q-values BEFORE action
         # --------------------------------------------------
         state_key = self.agent.state_to_key(features)
 
-        q_values_before = self._get_q_values(state_key)
+        q_values_before = self._get_q_values(
+            state_key
+        )
 
         # --------------------------------------------------
-        # 3. RL chooses exposure
+        # 3. RL chooses Exposure + Gain action
         # --------------------------------------------------
-        action = self.agent.choose_action(features)
+        action = self.agent.choose_action(
+            features
+        )
 
         # --------------------------------------------------
-        # 4. Apply new exposure
+        # 4. Apply camera parameters
+        #
+        # Example:
+        # action = {
+        #     "exposure": 30000,
+        #     "gain": 5.0
+        # }
         # --------------------------------------------------
         self.camera.set_parameters(**action)
 
         # --------------------------------------------------
         # 5. Discard stale frame
         #
-        # We experimentally observed that the first frame
-        # after an exposure change still reflects the
-        # previous exposure value.
+        # The first frame after changing camera settings
+        # can still reflect the previous settings.
         # --------------------------------------------------
         discarded_image = self.camera.capture_image()
 
@@ -74,7 +86,7 @@ class CameraEnvironment:
             }
 
         # --------------------------------------------------
-        # 6. Capture image with the NEW exposure
+        # 6. Capture image with NEW settings
         # --------------------------------------------------
         image2 = self.camera.capture_image()
 
@@ -85,7 +97,9 @@ class CameraEnvironment:
                 "action": action
             }
 
-        features2 = self.analyzer.extract_features(image2)
+        features2 = self.analyzer.extract_features(
+            image2
+        )
 
         defect_prob2 = self.analyzer.compute_defect_probability(
             features2
@@ -93,7 +107,8 @@ class CameraEnvironment:
 
         # --------------------------------------------------
         # 7. Calculate reward
-        # Lower proxy = better
+        #
+        # Lower proxy = better image
         # --------------------------------------------------
         reward = self._calculate_reward(
             defect_prob,
@@ -111,8 +126,9 @@ class CameraEnvironment:
                 next_state=features2
             )
 
-        # Q-values after this learning step
-        q_values_after = self._get_q_values(state_key)
+        q_values_after = self._get_q_values(
+            state_key
+        )
 
         return {
             "step": self.step_count,
@@ -137,26 +153,29 @@ class CameraEnvironment:
 
     def _get_q_values(self, state_key):
         """
-        Return Q-values for every exposure action.
-
-        If this state has never been seen before,
-        all Q-values start at 0.
+        Return one Q-value for every available action.
         """
 
         if state_key not in self.agent.q_table:
             return {
-                action["exposure"]: 0.0
-                for action in self.actions
+                i: 0.0
+                for i in range(len(self.actions))
             }
 
-        state_q = self.agent.q_table[state_key]
+        state_q = self.agent.q_table[
+            state_key
+        ]
 
         return {
-            action["exposure"]: state_q.get(i, 0.0)
-            for i, action in enumerate(self.actions)
+            i: state_q.get(i, 0.0)
+            for i in range(len(self.actions))
         }
 
-    def _calculate_reward(self, before, after):
+    def _calculate_reward(
+        self,
+        before,
+        after
+    ):
         return (before - after) * 10
 
     def reset(self):
