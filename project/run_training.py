@@ -6,7 +6,10 @@ import cv2
 
 
 ROOT = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..")
+    os.path.join(
+        os.path.dirname(__file__),
+        ".."
+    )
 )
 
 if ROOT not in sys.path:
@@ -18,15 +21,8 @@ from environment.camera_environment import CameraEnvironment
 
 STEPS = 300
 
-EXPERIMENT_NAME = "lighting_change_run_02"
-
-EXPOSURES = [
-    500,
-    1000,
-    2000,
-    5000,
-    10000,
-]
+# New action space -> use a new experiment folder
+EXPERIMENT_NAME = "exposure_gain_rl_run_01"
 
 EXPERIMENT_DIR = os.path.join(
     ROOT,
@@ -55,35 +51,84 @@ CONFIG_FILE = os.path.join(
 )
 
 
+EXPOSURES = [
+    20000,
+    30000,
+    40000
+]
+
+GAINS = [
+    0.0,
+    5.0,
+    10.0
+]
+
+
 def create_directories():
-    os.makedirs(EXPERIMENT_DIR, exist_ok=True)
-    os.makedirs(TRAINING_DIR, exist_ok=True)
+
+    os.makedirs(
+        EXPERIMENT_DIR,
+        exist_ok=True
+    )
+
+    os.makedirs(
+        TRAINING_DIR,
+        exist_ok=True
+    )
 
     for exposure in EXPOSURES:
-        exposure_dir = os.path.join(
-            TRAINING_DIR,
-            str(exposure)
-        )
+        for gain in GAINS:
 
-        os.makedirs(
-            exposure_dir,
-            exist_ok=True
-        )
+            action_dir = os.path.join(
+                TRAINING_DIR,
+                f"exposure_{exposure}_gain_{gain}"
+            )
+
+            os.makedirs(
+                action_dir,
+                exist_ok=True
+            )
 
 
 def save_config(env):
+
     config = {
-        "experiment": EXPERIMENT_NAME,
-        "steps": STEPS,
-        "actions": EXPOSURES,
-        "learning_rate": env.agent.lr,
-        "gamma": env.agent.gamma,
-        "epsilon": env.agent.epsilon,
-        "stale_frame_discard": True,
-        "reward": "(before_proxy - after_proxy) * 10"
+        "experiment":
+            EXPERIMENT_NAME,
+
+        "steps":
+            STEPS,
+
+        "actions":
+            env.actions,
+
+        "exposures":
+            EXPOSURES,
+
+        "gains":
+            GAINS,
+
+        "learning_rate":
+            env.agent.lr,
+
+        "gamma":
+            env.agent.gamma,
+
+        "epsilon":
+            env.agent.epsilon,
+
+        "stale_frame_discard":
+            True,
+
+        "reward":
+            "(before_proxy - after_proxy) * 10"
     }
 
-    with open(CONFIG_FILE, "w") as f:
+    with open(
+        CONFIG_FILE,
+        "w"
+    ) as f:
+
         json.dump(
             config,
             f,
@@ -92,30 +137,36 @@ def save_config(env):
 
 
 def main():
+
     create_directories()
 
     env = CameraEnvironment()
+
     rows = []
 
-    expected_actions = [
-        action["exposure"]
-        for action in env.actions
-    ]
-
-    if expected_actions != EXPOSURES:
-        raise ValueError(
-            f"Exposure mismatch: "
-            f"CameraEnvironment={expected_actions}, "
-            f"run_training={EXPOSURES}"
-        )
-
     try:
+
         save_config(env)
 
-        print("=== Training started ===")
-        print("Experiment:", EXPERIMENT_NAME)
-        print("Steps:", STEPS)
-        print("Actions:", EXPOSURES)
+        print(
+            "=== Exposure + Gain Training started ==="
+        )
+
+        print(
+            "Experiment:",
+            EXPERIMENT_NAME
+        )
+
+        print(
+            "Steps:",
+            STEPS
+        )
+
+        print(
+            "Actions:",
+            len(env.actions)
+        )
+
         print()
 
         for _ in range(STEPS):
@@ -130,22 +181,34 @@ def main():
 
             step = result["step"]
 
-            exposure = result[
+            action = result[
                 "action"
-            ]["exposure"]
+            ]
 
-            exposure_dir = os.path.join(
+            exposure = action[
+                "exposure"
+            ]
+
+            gain = action[
+                "gain"
+            ]
+
+            action_dir = os.path.join(
                 TRAINING_DIR,
-                str(exposure)
+                f"exposure_{exposure}_gain_{gain}"
             )
 
+            # -----------------------------------------
+            # Save images
+            # -----------------------------------------
+
             before_path = os.path.join(
-                exposure_dir,
+                action_dir,
                 f"step_{step:03d}_before.png"
             )
 
             after_path = os.path.join(
-                exposure_dir,
+                action_dir,
                 f"step_{step:03d}_after.png"
             )
 
@@ -168,16 +231,22 @@ def main():
             ]
 
             row = {
+
                 "step":
                     step,
 
                 "state_key":
                     str(
-                        result["state_key"]
+                        result[
+                            "state_key"
+                        ]
                     ),
 
                 "selected_exposure":
                     exposure,
+
+                "selected_gain":
+                    gain,
 
                 "before_proxy":
                     result[
@@ -190,7 +259,13 @@ def main():
                     ],
 
                 "reward":
-                    result["reward"],
+                    result[
+                        "reward"
+                    ],
+
+                # ------------------------
+                # BEFORE features
+                # ------------------------
 
                 "brightness_before":
                     result[
@@ -206,6 +281,10 @@ def main():
                     result[
                         "features_before"
                     ]["sharpness"],
+
+                # ------------------------
+                # AFTER features
+                # ------------------------
 
                 "brightness_after":
                     result[
@@ -229,26 +308,41 @@ def main():
                     after_path,
             }
 
-            # Save Q-values dynamically for all exposures
-            for exposure_value in EXPOSURES:
-                row[
-                    f"q_before_{exposure_value}"
-                ] = q_before[exposure_value]
+            # -----------------------------------------
+            # Save Q-value for all 9 actions
+            # -----------------------------------------
+
+            for action_idx in range(
+                len(env.actions)
+            ):
 
                 row[
-                    f"q_after_{exposure_value}"
-                ] = q_after[exposure_value]
+                    f"q_before_{action_idx}"
+                ] = q_before[
+                    action_idx
+                ]
+
+                row[
+                    f"q_after_{action_idx}"
+                ] = q_after[
+                    action_idx
+                ]
 
             rows.append(row)
 
             print(
                 f"Step {step:03d} | "
                 f"State={result['state_key']} | "
-                f"Exposure={exposure} | "
+                f"Exposure={exposure} us | "
+                f"Gain={gain} dB | "
                 f"Before={row['before_proxy']:.4f} | "
                 f"After={row['after_proxy']:.4f} | "
                 f"Reward={row['reward']:.4f}"
             )
+
+        # -----------------------------------------
+        # Save learned Q-table
+        # -----------------------------------------
 
         env.agent.save_q_table(
             Q_TABLE_FILE
@@ -264,18 +358,27 @@ def main():
 
                 writer = csv.DictWriter(
                     f,
-                    fieldnames=rows[0].keys()
+                    fieldnames=
+                        rows[0].keys()
                 )
 
                 writer.writeheader()
-                writer.writerows(rows)
+
+                writer.writerows(
+                    rows
+                )
 
         print()
-        print("=== Training complete ===")
+
+        print(
+            "=== Training complete ==="
+        )
 
         print(
             "Learned states:",
-            len(env.agent.q_table)
+            len(
+                env.agent.q_table
+            )
         )
 
         print(
